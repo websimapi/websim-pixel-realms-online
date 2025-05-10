@@ -482,6 +482,9 @@ function startGame() {
         existingCanvas.remove();
     }
     
+    // Reset the game container
+    document.getElementById('game-container').innerHTML = '';
+    
     // Initialize the 3D game world
     initGameWorld();
     
@@ -489,6 +492,9 @@ function startGame() {
     setupGameUI();
     
     gameState.currentScreen = 'game';
+    
+    // Log that game is starting to help with debugging
+    console.log('Game starting with player data:', gameState.playerData);
 }
 
 function initGameWorld() {
@@ -542,14 +548,14 @@ function initGameWorld() {
 }
 
 function setupLighting() {
-    // Bright ambient light for overall scene illumination
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+    // Significantly brighten ambient light for better visibility
+    const ambientLight = new THREE.AmbientLight(0xffffff, 1.0);
     gameState.world.scene.add(ambientLight);
     gameState.world.lights.ambient = ambientLight;
     
-    // Directional light for shadows and definition (like sun)
-    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    directionalLight.position.set(100, 100, 50);
+    // Stronger directional light with better positioning
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    directionalLight.position.set(50, 200, 100);
     directionalLight.castShadow = true;
     directionalLight.shadow.mapSize.width = 2048;
     directionalLight.shadow.mapSize.height = 2048;
@@ -563,13 +569,19 @@ function setupLighting() {
     gameState.world.lights.directional = directionalLight;
     
     // Add hemisphere light for better environmental lighting
-    const hemisphereLight = new THREE.HemisphereLight(0x87CEEB, 0x556B2F, 0.6);
+    const hemisphereLight = new THREE.HemisphereLight(0x87CEEB, 0x556B2F, 0.8);
     gameState.world.scene.add(hemisphereLight);
     gameState.world.lights.hemisphere = hemisphereLight;
+    
+    // Add a helper light near the player for better visibility
+    const playerLight = new THREE.PointLight(0xffffff, 1.0, 50);
+    playerLight.position.set(0, 10, 0);
+    gameState.world.scene.add(playerLight);
+    gameState.world.lights.player = playerLight;
 }
 
 function createSkybox() {
-    // Create a simple sky dome
+    // Create a simple sky dome with brighter color
     const skyGeometry = new THREE.SphereGeometry(500, 32, 32);
     const skyMaterial = new THREE.MeshBasicMaterial({
         color: 0x87CEEB, // Light blue
@@ -629,22 +641,38 @@ function generateTerrain() {
     // Load terrain textures
     const textureLoader = new THREE.TextureLoader();
     
-    // Base texture (grass)
-    const grassTexture = textureLoader.load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/textures/terrain/grasslight-big.jpg');
-    grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
-    grassTexture.repeat.set(textureRepeat, textureRepeat);
-    
-    // Detail texture (to add small details)
-    const detailTexture = textureLoader.load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/textures/terrain/grasslight-big-nm.jpg');
-    detailTexture.wrapS = detailTexture.wrapT = THREE.RepeatWrapping;
-    detailTexture.repeat.set(textureRepeat * 2, textureRepeat * 2);
-    
-    // Create material with both textures
-    const material = new THREE.MeshPhongMaterial({
-        map: grassTexture,
-        normalMap: detailTexture,
-        shininess: 0
+    // Use a simple color material if textures don't load
+    const material = new THREE.MeshStandardMaterial({
+        color: 0x3a7a50, // Green for grass
+        roughness: 0.8,
+        metalness: 0.2
     });
+    
+    // Try to load textures, but use the color material as fallback
+    try {
+        // Base texture (grass)
+        textureLoader.load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/textures/terrain/grasslight-big.jpg', 
+            (grassTexture) => {
+                grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
+                grassTexture.repeat.set(textureRepeat, textureRepeat);
+                material.map = grassTexture;
+                material.needsUpdate = true;
+            }
+        );
+        
+        // Detail texture (to add small details)
+        textureLoader.load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/textures/terrain/grasslight-big-nm.jpg',
+            (detailTexture) => {
+                detailTexture.wrapS = detailTexture.wrapT = THREE.RepeatWrapping;
+                detailTexture.repeat.set(textureRepeat * 2, textureRepeat * 2);
+                material.normalMap = detailTexture;
+                material.needsUpdate = true;
+            }
+        );
+    } catch (error) {
+        console.error("Failed to load terrain textures", error);
+        // Continue with the color material
+    }
     
     // Create terrain mesh
     const terrain = new THREE.Mesh(geometry, material);
@@ -652,53 +680,11 @@ function generateTerrain() {
     terrain.position.y = -5; // Lower it slightly
     gameState.world.scene.add(terrain);
     gameState.world.terrain = terrain;
-}
-
-function createHeightMap(resolution) {
-    // Create a height map with smooth rolling hills (WoW style)
-    const heightMap = [];
     
-    // Initialize the height map with zeros
-    for (let y = 0; y < resolution; y++) {
-        heightMap[y] = [];
-        for (let x = 0; x < resolution; x++) {
-            heightMap[y][x] = 0;
-        }
-    }
-    
-    // Generate terrain features using multiple passes of Perlin-like noise
-    for (let y = 0; y < resolution; y++) {
-        for (let x = 0; x < resolution; x++) {
-            // Base rolling hills
-            let height = Math.sin(x * 0.1) * Math.cos(y * 0.1) * 0.5;
-            
-            // Add some random variations
-            height += Math.sin(x * 0.04 + y * 0.05) * 0.3;
-            height += Math.cos(x * 0.03 - y * 0.02) * 0.2;
-            
-            // Add small noise details
-            height += (Math.random() * 0.1 - 0.05);
-            
-            // Create some flat areas for player to walk comfortably
-            if (Math.abs(height) < 0.1) {
-                height *= 0.5;
-            }
-            
-            // Add a central area that's relatively flat
-            const distFromCenter = Math.sqrt(
-                Math.pow(x - resolution / 2, 2) + 
-                Math.pow(y - resolution / 2, 2)
-            ) / (resolution / 2);
-            
-            if (distFromCenter < 0.2) {
-                height *= distFromCenter * 5; // Make center more flat
-            }
-            
-            heightMap[y][x] = height;
-        }
-    }
-    
-    return heightMap;
+    // Add a grid helper to help with orientation
+    const gridHelper = new THREE.GridHelper(size, 50, 0x000000, 0x000000);
+    gridHelper.position.y = 0.1; // Slightly above terrain
+    gameState.world.scene.add(gridHelper);
 }
 
 function addEnvironmentObjects() {
@@ -793,37 +779,61 @@ function addEnvironmentObjects() {
 function createPlayerCharacter() {
     if (!gameState.playerData || !gameState.playerData.spriteUrl) {
         console.error('No player data or sprite available');
+        
+        // Create a placeholder character if no sprite is available
+        const geometry = new THREE.BoxGeometry(5, 5, 1);
+        const material = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+        const placeholder = new THREE.Mesh(geometry, material);
+        placeholder.position.set(0, 5, 0); // Ensure it's visible above terrain
+        gameState.world.scene.add(placeholder);
+        gameState.world.player = placeholder;
+        
+        // Position camera to see the placeholder
+        gameState.world.camera.position.set(0, 15, 30);
+        gameState.world.camera.lookAt(placeholder.position);
+        
         return;
     }
     
     // Create a plane with the character sprite as a texture
     const textureLoader = new THREE.TextureLoader();
     textureLoader.load(gameState.playerData.spriteUrl, (texture) => {
-        // Create a plane for the character sprite
+        // Create a plane for the character sprite - make it larger for visibility
         const playerMaterial = new THREE.MeshBasicMaterial({
             map: texture,
             transparent: true,
             side: THREE.DoubleSide
         });
         
-        const playerGeometry = new THREE.PlaneGeometry(5, 5);
+        const playerGeometry = new THREE.PlaneGeometry(10, 10); // Larger size
         const player = new THREE.Mesh(playerGeometry, playerMaterial);
         
-        // Position the player at the center of the world, on the terrain
-        player.position.set(0, 2, 0);
+        // Position the player higher and ensure it's visible
+        player.position.set(0, 10, 0); // Elevated position
         
         // Add player to the scene
         gameState.world.scene.add(player);
         gameState.world.player = player;
         
-        // Position camera behind the player
-        gameState.world.camera.position.set(0, 7, 15);
+        // Position camera behind and above the player
+        gameState.world.camera.position.set(0, 20, 30);
         gameState.world.camera.lookAt(player.position);
+        
+        // Add debug sphere to show player position
+        const debugSphere = new THREE.Mesh(
+            new THREE.SphereGeometry(1, 16, 16),
+            new THREE.MeshBasicMaterial({ color: 0xff0000 })
+        );
+        debugSphere.position.copy(player.position);
+        debugSphere.position.y -= 5; // Below player
+        gameState.world.scene.add(debugSphere);
+        
+        console.log("Player created at position:", player.position);
     });
 }
 
 function setupControls() {
-    // Add camera controls for development - can be replaced with custom camera follow later
+    // Add camera controls with better initial settings
     const controls = new OrbitControls(gameState.world.camera, gameState.world.renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.25;
@@ -831,10 +841,16 @@ function setupControls() {
     controls.minDistance = 10;
     controls.maxDistance = 100;
     controls.maxPolarAngle = Math.PI / 2 - 0.1; // Prevent going below ground
+    
+    // Set initial target to origin if no player exists yet
+    if (!gameState.world.player) {
+        controls.target.set(0, 0, 0);
+    }
+    
     gameState.world.controls = controls;
     
-    // Later, you'll want to replace this with character movement controls
-    // and have the camera follow the character
+    // Show game instructions when controls are set up
+    document.getElementById('game-instructions').style.display = 'block';
 }
 
 function setupInputHandlers() {
@@ -889,15 +905,29 @@ function movePlayer(deltaTime) {
     
     // If the player has moved, make the sprite always face the camera (billboard technique)
     if (moved) {
-        // Update player's Y position based on terrain height (simplified)
+        // Update player's Y position based on terrain height (keep higher to stay visible)
         // In a full implementation, you would do proper terrain height sampling
-        player.position.y = 2 + Math.sin(player.position.x * 0.05) * Math.cos(player.position.z * 0.05) * 3;
+        player.position.y = 10 + Math.sin(player.position.x * 0.05) * Math.cos(player.position.z * 0.05) * 3;
+        
+        // Update player light position to follow player
+        if (gameState.world.lights.player) {
+            gameState.world.lights.player.position.set(
+                player.position.x,
+                player.position.y + 5,
+                player.position.z
+            );
+        }
         
         // Make the billboard face the camera
         player.rotation.y = Math.atan2(
             (gameState.world.camera.position.x - player.position.x),
             (gameState.world.camera.position.z - player.position.z)
         );
+        
+        // Update camera target to follow player
+        if (gameState.world.controls) {
+            gameState.world.controls.target.copy(player.position);
+        }
     }
 }
 
