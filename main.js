@@ -314,10 +314,11 @@ async function generateCharacterSprite() {
             ${hairColor} hair and ${skinTone} skin tone. Paper Mario style, 2D character, clean white background, front view.
         `;
         
-        // Use the AI image generation
+        // Use the AI image generation with transparency enabled
         const result = await websim.imageGen({
             prompt: prompt,
             aspect_ratio: "1:1",
+            transparent: true,  // Enable transparency to remove the background
         });
         
         // Store the sprite URL and create 3D preview scene
