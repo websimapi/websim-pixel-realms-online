@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { gsap } from 'gsap';
+import gsap from 'gsap';
 
 // Game state
 const gameState = {
@@ -391,4 +391,3 @@ function exitGame() {
     console.log('Exiting game...');
     // Would handle game exit
 }
-
