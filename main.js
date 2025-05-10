@@ -615,6 +615,59 @@ function createSkybox() {
     }
 }
 
+function createHeightMap(size) {
+    // Create a 2D array to store height values
+    const heightMap = new Array(size);
+    for (let i = 0; i < size; i++) {
+        heightMap[i] = new Array(size);
+    }
+    
+    // Generate height values using multiple passes of noise
+    // This creates more natural-looking terrain with features at different scales
+    for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+            // Start with a flat base
+            let height = 0;
+            
+            // Large-scale features (hills, valleys)
+            height += Math.sin(x * 0.02) * Math.cos(y * 0.02) * 0.5;
+            
+            // Medium-scale features
+            height += Math.sin(x * 0.1) * Math.cos(y * 0.08) * 0.2;
+            
+            // Small-scale features (bumps, small variations)
+            height += Math.sin(x * 0.4 + y * 0.3) * 0.05;
+            
+            // Add some randomness for texture
+            height += Math.random() * 0.05;
+            
+            // Normalize height to 0-1 range
+            height = (height + 1) * 0.5;
+            
+            // Store the calculated height
+            heightMap[y][x] = height;
+        }
+    }
+    
+    // Create a central flat area for starting zone
+    const center = Math.floor(size / 2);
+    const flatRadius = size / 10;
+    for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+            const distFromCenter = Math.sqrt(Math.pow(x - center, 2) + Math.pow(y - center, 2));
+            if (distFromCenter < flatRadius) {
+                // Smooth transition from flat area to terrain
+                const fade = Math.min(1, (distFromCenter / flatRadius));
+                const originalHeight = heightMap[y][x];
+                const flatHeight = 0.2; // Slightly above water level
+                heightMap[y][x] = flatHeight + (originalHeight - flatHeight) * fade;
+            }
+        }
+    }
+    
+    return heightMap;
+}
+
 function generateTerrain() {
     // Create a larger terrain with more detail
     const size = 1000;
