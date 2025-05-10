@@ -308,17 +308,17 @@ async function generateCharacterSprite() {
     loadingSpinner.style.display = 'block';
     
     try {
-        // Generate base prompt for character sprite
+        // Generate base prompt for character sprite - removed "clean white background" from prompt
         const prompt = `
             A pixel art RPG character sprite standing in T-pose, ${race} ${charClass} with ${hairStyle === '1' ? 'short' : hairStyle === '2' ? 'medium' : 'long'} 
-            ${hairColor} hair and ${skinTone} skin tone. Paper Mario style, 2D character, clean white background, front view.
+            ${hairColor} hair and ${skinTone} skin tone. Paper Mario style, 2D character, front view.
         `;
         
-        // Use the AI image generation with transparency enabled
+        // Use the AI image generation with transparent background
         const result = await websim.imageGen({
             prompt: prompt,
             aspect_ratio: "1:1",
-            transparent: true,  // Enable transparency to remove the background
+            transparent: true  // Set transparent background
         });
         
         // Store the sprite URL and create 3D preview scene
