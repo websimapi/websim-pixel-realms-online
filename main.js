@@ -7,7 +7,20 @@ const gameState = {
     currentScreen: 'loading', // loading, mainMenu, characterCreation, game
     playerData: null,
     assetsLoaded: 0,
-    totalAssets: 0
+    totalAssets: 0,
+    characterCustomization: {
+        race: 'human',
+        class: 'warrior',
+        hairStyle: '1',
+        hairColor: 'black',
+        skinTone: 'light',
+        name: ''
+    },
+    characterSprite: null,
+    characterScene: null,
+    characterCamera: null,
+    characterRenderer: null,
+    characterControls: null
 };
 
 // Game initialization
@@ -140,6 +153,16 @@ function showCharacterCreation() {
             </div>
             
             <div class="creation-option">
+                <label for="character-race">Race</label>
+                <select id="character-race">
+                    <option value="human">Human</option>
+                    <option value="elf">Elf</option>
+                    <option value="dwarf">Dwarf</option>
+                    <option value="orc">Orc</option>
+                </select>
+            </div>
+            
+            <div class="creation-option">
                 <label for="character-class">Class</label>
                 <select id="character-class">
                     <option value="warrior">Warrior</option>
@@ -151,9 +174,9 @@ function showCharacterCreation() {
             <div class="creation-option">
                 <label>Hair Style</label>
                 <div class="option-buttons">
-                    <button class="option-button" data-feature="hair" data-value="1">1</button>
-                    <button class="option-button" data-feature="hair" data-value="2">2</button>
-                    <button class="option-button" data-feature="hair" data-value="3">3</button>
+                    <button class="option-button" data-feature="hairStyle" data-value="1">1</button>
+                    <button class="option-button" data-feature="hairStyle" data-value="2">2</button>
+                    <button class="option-button" data-feature="hairStyle" data-value="3">3</button>
                 </div>
             </div>
             
@@ -175,16 +198,25 @@ function showCharacterCreation() {
                 </div>
             </div>
             
+            <div class="creation-option">
+                <button id="generate-character-button" class="generate-button">Generate Character</button>
+                <div class="loading-spinner" id="character-loading-spinner" style="display: none;"></div>
+            </div>
+            
             <div class="creation-buttons">
                 <button id="back-button">Back</button>
-                <button id="create-character">Create</button>
+                <button id="create-character" disabled>Create</button>
             </div>
         </div>
         <div class="creation-preview">
-            <div class="character-display">
-                <!-- Character preview will be shown here -->
+            <div class="character-display" id="character-display">
+                <p class="preview-placeholder">Press "Generate Character" to preview</p>
             </div>
-            <p>Rotate and zoom to view your character</p>
+            <div class="character-controls">
+                <button id="rotate-left" class="rotate-button">⟲</button>
+                <button id="rotate-right" class="rotate-button">⟳</button>
+            </div>
+            <p class="preview-help">Click and drag to rotate, scroll to zoom</p>
         </div>
     `;
     
@@ -193,52 +225,199 @@ function showCharacterCreation() {
     // Add event listeners
     document.getElementById('back-button').addEventListener('click', () => {
         characterCreation.remove();
+        if (gameState.characterScene) {
+            gameState.characterScene = null;
+            gameState.characterCamera = null;
+            gameState.characterRenderer = null;
+            gameState.characterControls = null;
+        }
         mainMenu.style.display = 'flex';
         gameState.currentScreen = 'mainMenu';
     });
     
     document.getElementById('create-character').addEventListener('click', createCharacter);
+    document.getElementById('generate-character-button').addEventListener('click', generateCharacterSprite);
     
     // Add listeners for character customization options
+    document.getElementById('character-race').addEventListener('change', updateCharacterOptions);
+    document.getElementById('character-class').addEventListener('change', updateCharacterOptions);
+    
     const optionButtons = document.querySelectorAll('.option-button, .color-button');
     optionButtons.forEach(button => {
-        button.addEventListener('click', updateCharacterPreview);
+        button.addEventListener('click', (e) => {
+            // Highlight the selected button in its group
+            const feature = e.target.dataset.feature;
+            document.querySelectorAll(`[data-feature="${feature}"]`).forEach(btn => {
+                btn.classList.remove('selected');
+            });
+            e.target.classList.add('selected');
+            
+            updateCharacterOptions(e);
+        });
     });
     
-    document.getElementById('character-class').addEventListener('change', updateCharacterPreview);
+    // Add listeners for rotation buttons
+    document.getElementById('rotate-left').addEventListener('click', () => {
+        if (gameState.characterScene) {
+            gameState.characterScene.rotation.y += Math.PI / 4;
+        }
+    });
+    
+    document.getElementById('rotate-right').addEventListener('click', () => {
+        if (gameState.characterScene) {
+            gameState.characterScene.rotation.y -= Math.PI / 4;
+        }
+    });
     
     gameState.currentScreen = 'characterCreation';
     
-    // Initialize the character preview
-    initCharacterPreview();
+    // Set default selection for buttons
+    document.querySelector('[data-feature="hairStyle"][data-value="1"]').classList.add('selected');
+    document.querySelector('[data-feature="hairColor"][data-value="black"]').classList.add('selected');
+    document.querySelector('[data-feature="skinTone"][data-value="light"]').classList.add('selected');
 }
 
-function initCharacterPreview() {
-    // This would initialize a canvas or WebGL view of the character
-    // For the MVP, we could simplify by showing a 2D image
-    const characterDisplay = document.querySelector('.character-display');
+function updateCharacterOptions(event) {
+    // Update the character customization state
+    if (event.target) {
+        const feature = event.target.dataset.feature;
+        const value = event.target.dataset.value || event.target.value;
+        
+        if (feature) {
+            gameState.characterCustomization[feature] = value;
+        } else if (event.target.id === 'character-race') {
+            gameState.characterCustomization.race = event.target.value;
+        } else if (event.target.id === 'character-class') {
+            gameState.characterCustomization.class = event.target.value;
+        }
+    }
     
-    // Here we could add code to create a Three.js scene for character preview
-    // Or simply use placeholder images for the MVP
-    
-    // For now, let's just set a placeholder
-    characterDisplay.innerHTML = `
-        <div style="width: 100%; height: 100%; display: flex; justify-content: center; align-items: center;">
-            <p>Character Preview<br>(Will be generated based on selections)</p>
-        </div>
-    `;
+    // Since we've updated options, reset any existing character sprite
+    document.getElementById('create-character').disabled = true;
 }
 
-function updateCharacterPreview(event) {
-    // In the final implementation, this would update the character's appearance
-    console.log('Updating character:', event.target.dataset.feature, event.target.dataset.value);
+async function generateCharacterSprite() {
+    // Get current customization options
+    const { race, class: charClass, hairStyle, hairColor, skinTone } = gameState.characterCustomization;
+    gameState.characterCustomization.name = document.getElementById('character-name').value;
     
-    // For MVP, we could just log the changes or show different static images
+    // Show loading spinner
+    const generateButton = document.getElementById('generate-character-button');
+    const loadingSpinner = document.getElementById('character-loading-spinner');
+    generateButton.disabled = true;
+    loadingSpinner.style.display = 'block';
+    
+    try {
+        // Generate base prompt for character sprite
+        const prompt = `
+            A pixel art RPG character sprite standing in T-pose, ${race} ${charClass} with ${hairStyle === '1' ? 'short' : hairStyle === '2' ? 'medium' : 'long'} 
+            ${hairColor} hair and ${skinTone} skin tone. Paper Mario style, 2D character, clean white background, front view.
+        `;
+        
+        // Use the AI image generation
+        const result = await websim.imageGen({
+            prompt: prompt,
+            aspect_ratio: "1:1",
+        });
+        
+        // Store the sprite URL and create 3D preview scene
+        gameState.characterSprite = result.url;
+        createCharacterPreview(result.url);
+        
+        // Enable the create button
+        document.getElementById('create-character').disabled = false;
+    } catch (error) {
+        console.error("Error generating character sprite:", error);
+        alert("Failed to generate character. Please try again.");
+    } finally {
+        // Hide loading spinner
+        generateButton.disabled = false;
+        loadingSpinner.style.display = 'none';
+    }
+}
+
+function createCharacterPreview(spriteUrl) {
+    const displayContainer = document.getElementById('character-display');
+    
+    // Clear any existing content
+    displayContainer.innerHTML = '';
+    
+    // Create a new THREE.js scene for the character preview
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x222233);
+    
+    const camera = new THREE.PerspectiveCamera(
+        50, 
+        displayContainer.clientWidth / displayContainer.clientHeight, 
+        0.1, 
+        1000
+    );
+    camera.position.z = 5;
+    
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(displayContainer.clientWidth, displayContainer.clientHeight);
+    displayContainer.appendChild(renderer.domElement);
+    
+    // Add some ambient light
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    
+    // Add directional light for shadows
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    directionalLight.position.set(5, 5, 5);
+    scene.add(directionalLight);
+    
+    // Create a plane with the character sprite as a texture
+    const textureLoader = new THREE.TextureLoader();
+    textureLoader.load(spriteUrl, (texture) => {
+        const planeMaterial = new THREE.MeshBasicMaterial({
+            map: texture,
+            transparent: true,
+            side: THREE.DoubleSide
+        });
+        
+        const planeGeometry = new THREE.PlaneGeometry(3, 3);
+        const plane = new THREE.Mesh(planeGeometry, planeMaterial);
+        scene.add(plane);
+        
+        // Add controls for rotating and zooming
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.25;
+        controls.enableZoom = true;
+        controls.minDistance = 3;
+        controls.maxDistance = 10;
+        controls.minPolarAngle = Math.PI / 4;
+        controls.maxPolarAngle = 3 * Math.PI / 4;
+        controls.update();
+        
+        // Store references for later use
+        gameState.characterScene = scene;
+        gameState.characterCamera = camera;
+        gameState.characterRenderer = renderer;
+        gameState.characterControls = controls;
+        
+        // Start the animation loop
+        animateCharacterPreview();
+    });
+}
+
+function animateCharacterPreview() {
+    if (gameState.characterScene && gameState.currentScreen === 'characterCreation') {
+        requestAnimationFrame(animateCharacterPreview);
+        
+        if (gameState.characterControls) {
+            gameState.characterControls.update();
+        }
+        
+        gameState.characterRenderer.render(gameState.characterScene, gameState.characterCamera);
+    }
 }
 
 function createCharacter() {
     // Get character data from the form
     const characterName = document.getElementById('character-name').value;
+    const characterRace = document.getElementById('character-race').value;
     const characterClass = document.getElementById('character-class').value;
     
     if (!characterName) {
@@ -246,10 +425,18 @@ function createCharacter() {
         return;
     }
     
+    if (!gameState.characterSprite) {
+        alert('Please generate a character sprite first.');
+        return;
+    }
+    
     // Create the player data object
     gameState.playerData = {
         name: characterName,
+        race: characterRace,
         class: characterClass,
+        spriteUrl: gameState.characterSprite,
+        customization: {...gameState.characterCustomization},
         level: 1,
         experience: 0,
         health: 100,
