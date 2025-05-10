@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // Game state
 const gameState = {
@@ -498,14 +497,20 @@ function startGame() {
 }
 
 function initGameWorld() {
-    console.log('Initializing detailed game world...');
+    console.log('Initializing new game world...');
     
-    // Setup basic Three.js scene
+    // Create scene with fog for depth
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1000);
+    scene.fog = new THREE.FogExp2(0xC8E6F5, 0.0025);
+    
+    // Camera with better initial position
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 25, 40);
+    
+    // Renderer with improved settings
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setClearColor(0x87CEEB); // Light sky blue
+    renderer.setClearColor(0x87CEEB); // Sky blue
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.getElementById('game-container').appendChild(renderer.domElement);
@@ -519,44 +524,117 @@ function initGameWorld() {
     gameState.world.renderer = renderer;
     gameState.world.clock = clock;
     
-    // Create lighting system
+    // Set up the scene components
+    createSkyBox();
     setupLighting();
-    
-    // Create skybox
-    createSkybox();
-    
-    // Generate terrain
-    generateTerrain();
-    
-    // Add environment objects (trees, rocks, etc)
-    addEnvironmentObjects();
-    
-    // Create player character in the world
+    createTerrain();
+    addEnvironmentDecoration();
     createPlayerCharacter();
+    setupGameControls();
     
-    // Setup controls
-    setupControls();
+    // Start animation loop
+    animate();
+    
+    // Show the instructions
+    document.getElementById('game-instructions').style.display = 'block';
     
     // Handle window resize
     window.addEventListener('resize', onWindowResize);
     
-    // Input handling
+    // Setup input handlers for movement
     setupInputHandlers();
+}
+
+function createSkyBox() {
+    // Create a gradient sky
+    const vertexShader = `
+    varying vec3 vWorldPosition;
+    void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = worldPosition.xyz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`;
     
-    // Start game loop
-    gameLoop();
+    const fragmentShader = `
+    uniform vec3 topColor;
+    uniform vec3 bottomColor;
+    uniform float offset;
+    uniform float exponent;
+    varying vec3 vWorldPosition;
+    void main() {
+        float h = normalize(vWorldPosition + offset).y;
+        gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
+    }`;
+    
+    const uniforms = {
+        topColor: { value: new THREE.Color(0x0077FF) },
+        bottomColor: { value: new THREE.Color(0x89CFF0) },
+        offset: { value: 33 },
+        exponent: { value: 0.6 }
+    };
+    
+    // Create a large sphere for the sky
+    const skyGeo = new THREE.SphereGeometry(400, 32, 15);
+    const skyMat = new THREE.ShaderMaterial({
+        uniforms: uniforms,
+        vertexShader: vertexShader,
+        fragmentShader: fragmentShader,
+        side: THREE.BackSide
+    });
+    
+    const sky = new THREE.Mesh(skyGeo, skyMat);
+    gameState.world.scene.add(sky);
+    
+    // Add a simple sun
+    const sunGeometry = new THREE.SphereGeometry(10, 32, 32);
+    const sunMaterial = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+    const sun = new THREE.Mesh(sunGeometry, sunMaterial);
+    sun.position.set(100, 100, -100);
+    gameState.world.scene.add(sun);
+    
+    // Add some distant mountains as silhouettes
+    const mountainGeometry = new THREE.BufferGeometry();
+    const mountainVertices = [];
+    const mountainIndices = [];
+    
+    // Create a range of mountains in the distance
+    const mountainWidth = 800;
+    const segments = 100;
+    const segmentWidth = mountainWidth / segments;
+    
+    for (let i = 0; i <= segments; i++) {
+        const x = -mountainWidth / 2 + i * segmentWidth;
+        const height = 40 + Math.sin(i * 0.2) * 20 + Math.sin(i * 0.05) * 30;
+        mountainVertices.push(x, 0, -200); // Base
+        mountainVertices.push(x, height, -200); // Peak
+        
+        if (i < segments) {
+            const v = i * 2;
+            mountainIndices.push(v, v + 1, v + 2);
+            mountainIndices.push(v + 1, v + 3, v + 2);
+        }
+    }
+    
+    mountainGeometry.setAttribute('position', new THREE.Float32BufferAttribute(mountainVertices, 3));
+    mountainGeometry.setIndex(mountainIndices);
+    mountainGeometry.computeVertexNormals();
+    
+    const mountainMaterial = new THREE.MeshLambertMaterial({ color: 0x4a6b53, side: THREE.DoubleSide });
+    const mountains = new THREE.Mesh(mountainGeometry, mountainMaterial);
+    gameState.world.scene.add(mountains);
 }
 
 function setupLighting() {
-    // Significantly brighten ambient light for better visibility
-    const ambientLight = new THREE.AmbientLight(0xffffff, 1.0);
+    // Bright ambient light
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
     gameState.world.scene.add(ambientLight);
-    gameState.world.lights.ambient = ambientLight;
     
-    // Stronger directional light with better positioning
+    // Main directional light (sun)
     const directionalLight = new THREE.DirectionalLight(0xffffff, 1.0);
-    directionalLight.position.set(50, 200, 100);
+    directionalLight.position.set(100, 100, 50);
     directionalLight.castShadow = true;
+    
+    // Improve shadow quality
     directionalLight.shadow.mapSize.width = 2048;
     directionalLight.shadow.mapSize.height = 2048;
     directionalLight.shadow.camera.near = 0.5;
@@ -565,102 +643,132 @@ function setupLighting() {
     directionalLight.shadow.camera.right = 100;
     directionalLight.shadow.camera.top = 100;
     directionalLight.shadow.camera.bottom = -100;
+    
     gameState.world.scene.add(directionalLight);
-    gameState.world.lights.directional = directionalLight;
     
-    // Add hemisphere light for better environmental lighting
-    const hemisphereLight = new THREE.HemisphereLight(0x87CEEB, 0x556B2F, 0.8);
+    // Hemisphere light for softer lighting
+    const hemisphereLight = new THREE.HemisphereLight(0x87CEEB, 0x556B2F, 0.6);
     gameState.world.scene.add(hemisphereLight);
-    gameState.world.lights.hemisphere = hemisphereLight;
     
-    // Add a helper light near the player for better visibility
-    const playerLight = new THREE.PointLight(0xffffff, 1.0, 50);
+    // Add a player light that follows the character
+    const playerLight = new THREE.PointLight(0xffffcc, 1, 50);
     playerLight.position.set(0, 10, 0);
+    playerLight.castShadow = true;
     gameState.world.scene.add(playerLight);
-    gameState.world.lights.player = playerLight;
+    
+    // Store lights for later reference
+    gameState.world.lights = {
+        ambient: ambientLight,
+        directional: directionalLight,
+        hemisphere: hemisphereLight,
+        player: playerLight
+    };
 }
 
-function createSkybox() {
-    // Create a simple sky dome with brighter color
-    const skyGeometry = new THREE.SphereGeometry(500, 32, 32);
-    const skyMaterial = new THREE.MeshBasicMaterial({
-        color: 0x87CEEB, // Light blue
-        side: THREE.BackSide
+function createTerrain() {
+    // Create a colorful, stylized terrain inspired by WoW
+    const size = 500;
+    const resolution = 128;
+    
+    // Create geometry with higher resolution
+    const geometry = new THREE.PlaneGeometry(size, size, resolution, resolution);
+    geometry.rotateX(-Math.PI / 2); // Make it horizontal
+    
+    // Generate height data
+    const heightData = generateHeightMap(resolution + 1);
+    
+    // Apply height data to vertices
+    const positions = geometry.attributes.position.array;
+    for (let i = 0, j = 0; i < positions.length; i += 3, j++) {
+        const x = Math.floor(j % (resolution + 1));
+        const y = Math.floor(j / (resolution + 1));
+        positions[i + 1] = heightData[y][x] * 25; // Scale height
+    }
+    
+    // Update normals
+    geometry.computeVertexNormals();
+    
+    // Load textures (use texture atlas)
+    const textureLoader = new THREE.TextureLoader();
+    
+    // Create material
+    const material = new THREE.MeshStandardMaterial({
+        color: 0x8BC34A, // Default color if texture fails to load
+        roughness: 0.8,
+        metalness: 0.2,
+        vertexColors: false,
     });
-    const skybox = new THREE.Mesh(skyGeometry, skyMaterial);
-    gameState.world.scene.add(skybox);
-    gameState.world.skybox = skybox;
     
-    // Add some clouds (simple planes with cloud textures)
-    const cloudTexture = new THREE.TextureLoader().load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/textures/clouds.jpg');
-    for (let i = 0; i < 20; i++) {
-        const cloudGeometry = new THREE.PlaneGeometry(100, 100);
-        const cloudMaterial = new THREE.MeshBasicMaterial({
-            map: cloudTexture,
-            transparent: true,
-            opacity: 0.6,
-            depthWrite: false,
-            side: THREE.DoubleSide
-        });
-        const cloud = new THREE.Mesh(cloudGeometry, cloudMaterial);
-        
-        // Random position in the sky
-        cloud.position.set(
-            Math.random() * 400 - 200,
-            Math.random() * 100 + 150,
-            Math.random() * 400 - 200
-        );
-        cloud.rotation.x = Math.PI / 2;
-        gameState.world.scene.add(cloud);
-    }
+    // Create the mesh
+    const terrain = new THREE.Mesh(geometry, material);
+    terrain.receiveShadow = true;
+    gameState.world.scene.add(terrain);
+    gameState.world.terrain = terrain;
+    
+    // Optional: Load textures asynchronously
+    textureLoader.load('https://threejs.org/examples/textures/terrain/grasslight-big.jpg', (texture) => {
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(16, 16);
+        material.map = texture;
+        material.needsUpdate = true;
+    });
+    
+    // Add water
+    addWater();
+    
+    // Add path from center
+    createPath();
 }
 
-function createHeightMap(size) {
-    // Create a 2D array to store height values
-    const heightMap = new Array(size);
-    for (let i = 0; i < size; i++) {
-        heightMap[i] = new Array(size);
-    }
+function generateHeightMap(size) {
+    // Generate a more interesting heightmap
+    const heightMap = Array(size).fill().map(() => Array(size).fill(0));
     
-    // Generate height values using multiple passes of noise
-    // This creates more natural-looking terrain with features at different scales
+    // Parameters for our terrain generation
+    const scale = 0.01;
+    const octaves = 6;
+    const persistence = 0.5;
+    const lacunarity = 2.0;
+    
+    // Generate a multi-octave noise-based terrain
     for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
-            // Start with a flat base
-            let height = 0;
+            let amplitude = 1;
+            let frequency = 1;
+            let noiseHeight = 0;
             
-            // Large-scale features (hills, valleys)
-            height += Math.sin(x * 0.02) * Math.cos(y * 0.02) * 0.5;
+            // Add multiple octaves of noise
+            for (let i = 0; i < octaves; i++) {
+                // Use simple trig functions as a pseudo-noise generator
+                const sampleX = x * scale * frequency;
+                const sampleY = y * scale * frequency;
+                
+                const noise = Math.sin(sampleX) * Math.cos(sampleY) * 0.5 +
+                              Math.sin(sampleX * 0.1) * Math.cos(sampleY * 0.15) * 0.25 +
+                              Math.sin(sampleX * 5) * Math.cos(sampleY * 5) * 0.1;
+                
+                noiseHeight += noise * amplitude;
+                
+                amplitude *= persistence;
+                frequency *= lacunarity;
+            }
             
-            // Medium-scale features
-            height += Math.sin(x * 0.1) * Math.cos(y * 0.08) * 0.2;
-            
-            // Small-scale features (bumps, small variations)
-            height += Math.sin(x * 0.4 + y * 0.3) * 0.05;
-            
-            // Add some randomness for texture
-            height += Math.random() * 0.05;
-            
-            // Normalize height to 0-1 range
-            height = (height + 1) * 0.5;
-            
-            // Store the calculated height
-            heightMap[y][x] = height;
+            heightMap[y][x] = (noiseHeight + 1) * 0.5; // Normalize to 0-1
         }
     }
     
-    // Create a central flat area for starting zone
+    // Create a flat central area for player start
     const center = Math.floor(size / 2);
-    const flatRadius = size / 10;
+    const flatRadius = 20;
+    
     for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
             const distFromCenter = Math.sqrt(Math.pow(x - center, 2) + Math.pow(y - center, 2));
             if (distFromCenter < flatRadius) {
-                // Smooth transition from flat area to terrain
-                const fade = Math.min(1, (distFromCenter / flatRadius));
-                const originalHeight = heightMap[y][x];
-                const flatHeight = 0.2; // Slightly above water level
-                heightMap[y][x] = flatHeight + (originalHeight - flatHeight) * fade;
+                // Gradually blend from flat to terrain
+                const t = Math.max(0, distFromCenter / flatRadius);
+                const flatHeight = 0.5;
+                heightMap[y][x] = flatHeight * (1 - t) + heightMap[y][x] * t;
             }
         }
     }
@@ -668,165 +776,569 @@ function createHeightMap(size) {
     return heightMap;
 }
 
-function generateTerrain() {
-    // Create a larger terrain with more detail
-    const size = 1000;
-    const segments = 128;
-    const textureRepeat = 16;
+function addWater() {
+    // Create a shimmering water surface
+    const waterGeometry = new THREE.PlaneGeometry(600, 600);
     
-    // Create terrain geometry with various heights
-    const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
-    geometry.rotateX(-Math.PI / 2); // Rotate to be horizontal
+    // Create a simple material with some transparency and color
+    const waterMaterial = new THREE.MeshPhongMaterial({
+        color: 0x2389da,
+        transparent: true,
+        opacity: 0.6,
+        specular: 0xffffff,
+        shininess: 100,
+    });
     
-    // Apply height variations to create hills, valleys, etc.
-    const vertices = geometry.attributes.position.array;
-    const heightMap = createHeightMap(segments + 1);
+    const water = new THREE.Mesh(waterGeometry, waterMaterial);
+    water.rotation.x = -Math.PI / 2;
+    water.position.y = -2; // Slightly below ground level
+    gameState.world.scene.add(water);
     
-    for (let i = 0, j = 0; i < vertices.length; i += 3, j++) {
-        const x = Math.floor(j % (segments + 1));
-        const y = Math.floor(j / (segments + 1));
-        vertices[i + 1] = heightMap[y][x] * 30; // Apply height
+    // Animate water
+    const waterAnimation = () => {
+        water.position.y = -2 + Math.sin(Date.now() * 0.001) * 0.1; // Gentle wave motion
+        requestAnimationFrame(waterAnimation);
+    };
+    
+    waterAnimation();
+}
+
+function createPath() {
+    // Create a visible path from center outward
+    const pathGeometry = new THREE.PlaneGeometry(10, 100);
+    const pathMaterial = new THREE.MeshStandardMaterial({ 
+        color: 0xD2B48C,
+        roughness: 1.0,
+        metalness: 0.0
+    });
+    
+    const path = new THREE.Mesh(pathGeometry, pathMaterial);
+    path.rotation.x = -Math.PI / 2;
+    path.position.y = 0.1; // Slightly above terrain
+    path.position.z = 50; // Extend forward
+    
+    gameState.world.scene.add(path);
+}
+
+function addEnvironmentDecoration() {
+    // Add trees
+    addTrees();
+    
+    // Add rocks
+    addRocks();
+    
+    // Add grass
+    addGrass();
+    
+    // Add landmarks
+    addLandmarks();
+}
+
+function addTrees() {
+    // Create a variety of stylized trees
+    const treePositions = [];
+    
+    // Generate random positions, avoiding the center
+    for (let i = 0; i < 150; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 30 + Math.random() * 180; // Keep center clear
+        
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
+        
+        // Skip if on the path
+        if (Math.abs(x) < 8 && z > 0 && z < 100) continue;
+        
+        treePositions.push({ x, z });
     }
     
-    // Update normals after changing vertices
-    geometry.computeVertexNormals();
+    // Create tree models
+    const treeTypes = ['pine', 'oak', 'willow'];
+    treePositions.forEach(pos => {
+        const treeType = treeTypes[Math.floor(Math.random() * treeTypes.length)];
+        const scale = 0.7 + Math.random() * 0.6;
+        
+        switch(treeType) {
+            case 'pine':
+                createPineTree(pos.x, pos.z, scale);
+                break;
+            case 'oak':
+                createOakTree(pos.x, pos.z, scale);
+                break;
+            case 'willow':
+                createWillowTree(pos.x, pos.z, scale);
+                break;
+        }
+    });
+}
+
+function createPineTree(x, z, scale) {
+    // Create a pine tree (conical shape)
+    const trunkGeometry = new THREE.CylinderGeometry(0.5, 0.8, 5, 8);
+    const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+    const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
     
-    // Load terrain textures
-    const textureLoader = new THREE.TextureLoader();
+    trunk.position.set(x, 2.5, z);
+    trunk.scale.set(scale, scale, scale);
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
     
-    // Use a simple color material if textures don't load
-    const material = new THREE.MeshStandardMaterial({
-        color: 0x3a7a50, // Green for grass
+    gameState.world.scene.add(trunk);
+    
+    // Create 2-3 layers of foliage
+    const layers = 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < layers; i++) {
+        const foliageHeight = 4 - i * 0.5;
+        const foliageRadius = 3 - i * 0.4;
+        
+        const foliageGeometry = new THREE.ConeGeometry(foliageRadius, foliageHeight, 8);
+        const foliageMaterial = new THREE.MeshStandardMaterial({ 
+            color: 0x2D4F21, 
+            flatShading: true 
+        });
+        
+        const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
+        foliage.position.set(x, 5 + i * 3, z);
+        foliage.scale.set(scale, scale, scale);
+        foliage.castShadow = true;
+        foliage.receiveShadow = true;
+        
+        gameState.world.scene.add(foliage);
+    }
+}
+
+function createOakTree(x, z, scale) {
+    // Create an oak tree (round foliage)
+    const trunkGeometry = new THREE.CylinderGeometry(0.7, 1.2, 8, 8);
+    const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+    const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+    
+    trunk.position.set(x, 4, z);
+    trunk.scale.set(scale, scale, scale);
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
+    
+    gameState.world.scene.add(trunk);
+    
+    // Create round foliage
+    const foliageGeometry = new THREE.SphereGeometry(4, 8, 8);
+    const foliageMaterial = new THREE.MeshStandardMaterial({ 
+        color: 0x4CAF50, 
+        flatShading: true 
+    });
+    
+    const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
+    foliage.position.set(x, 10, z);
+    foliage.scale.set(scale, scale * 0.8, scale);
+    foliage.castShadow = true;
+    foliage.receiveShadow = true;
+    
+    gameState.world.scene.add(foliage);
+}
+
+function createWillowTree(x, z, scale) {
+    // Create a willow tree (drooping foliage)
+    const trunkGeometry = new THREE.CylinderGeometry(0.6, 1.0, 10, 8);
+    const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+    const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+    
+    trunk.position.set(x, 5, z);
+    trunk.scale.set(scale, scale, scale);
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
+    
+    gameState.world.scene.add(trunk);
+    
+    // Create drooping foliage
+    const foliageGeometry = new THREE.SphereGeometry(5, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.8);
+    const foliageMaterial = new THREE.MeshStandardMaterial({ 
+        color: 0x8BC34A, 
+        flatShading: true,
+        side: THREE.DoubleSide
+    });
+    
+    const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
+    foliage.position.set(x, 10, z);
+    foliage.scale.set(scale, scale * 0.8, scale);
+    foliage.castShadow = true;
+    foliage.receiveShadow = true;
+    
+    gameState.world.scene.add(foliage);
+}
+
+function addRocks() {
+    // Add various rocks throughout the scene
+    const rockPositions = [];
+    
+    // Generate random positions
+    for (let i = 0; i < 80; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 20 + Math.random() * 200;
+        
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
+        
+        // Skip if on the path
+        if (Math.abs(x) < 8 && z > 0 && z < 100) continue;
+        
+        rockPositions.push({ x, z });
+    }
+    
+    rockPositions.forEach(pos => {
+        createRock(pos.x, pos.z);
+    });
+}
+
+function createRock(x, z) {
+    const rockType = Math.floor(Math.random() * 3);
+    const scale = 0.5 + Math.random() * 2;
+    
+    let rockGeometry;
+    
+    switch(rockType) {
+        case 0:
+            rockGeometry = new THREE.DodecahedronGeometry(2, 0);
+            break;
+        case 1:
+            rockGeometry = new THREE.OctahedronGeometry(2, 0);
+            break;
+        case 2:
+            rockGeometry = new THREE.TetrahedronGeometry(2, 0);
+            break;
+    }
+    
+    // Apply random deformation
+    const positions = rockGeometry.attributes.position.array;
+    for (let i = 0; i < positions.length; i += 3) {
+        positions[i] += (Math.random() - 0.5) * 0.5;
+        positions[i + 1] += (Math.random() - 0.5) * 0.5;
+        positions[i + 2] += (Math.random() - 0.5) * 0.5;
+    }
+    
+    rockGeometry.computeVertexNormals();
+    
+    // Get height at this position
+    const y = getHeightAt(x, z) + 0.5;
+    
+    const rockMaterial = new THREE.MeshStandardMaterial({ 
+        color: 0x888888, 
         roughness: 0.8,
+        metalness: 0.2,
+        flatShading: true
+    });
+    
+    const rock = new THREE.Mesh(rockGeometry, rockMaterial);
+    rock.position.set(x, y, z);
+    rock.scale.set(scale, scale * 0.8, scale);
+    rock.rotation.set(
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+        Math.random() * Math.PI
+    );
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    
+    gameState.world.scene.add(rock);
+}
+
+function addGrass() {
+    // Add grass patches using instanced meshes for performance
+    const instanceCount = 5000;
+    const grassGeometry = new THREE.PlaneGeometry(1, 2);
+    grassGeometry.translate(0, 1, 0); // Center at bottom
+    
+    const grassMaterial = new THREE.MeshStandardMaterial({
+        color: 0x7CFC00,
+        side: THREE.DoubleSide,
+        alphaTest: 0.5
+    });
+    
+    const grass = new THREE.InstancedMesh(grassGeometry, grassMaterial, instanceCount);
+    
+    // Temporary transformation matrix
+    const matrix = new THREE.Matrix4();
+    const position = new THREE.Vector3();
+    const rotation = new THREE.Euler();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    
+    // Position grass instances
+    for (let i = 0; i < instanceCount; i++) {
+        // Random position in a ring around center (avoid center clearing)
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 30 + Math.random() * 180;
+        
+        position.x = Math.cos(angle) * radius;
+        position.z = Math.sin(angle) * radius;
+        
+        // Skip if on the path
+        if (Math.abs(position.x) < 8 && position.z > 0 && position.z < 100) {
+            i--;
+            continue;
+        }
+        
+        // Get height at this position
+        position.y = getHeightAt(position.x, position.z);
+        
+        // Random rotation
+        rotation.y = Math.random() * Math.PI;
+        quaternion.setFromEuler(rotation);
+        
+        // Random scale
+        const grassScale = 0.6 + Math.random() * 0.8;
+        scale.set(grassScale, grassScale, grassScale);
+        
+        // Apply transformations
+        matrix.compose(position, quaternion, scale);
+        grass.setMatrixAt(i, matrix);
+    }
+    
+    grass.instanceMatrix.needsUpdate = true;
+    gameState.world.scene.add(grass);
+}
+
+function addLandmarks() {
+    // Add distinctive landmarks to help with navigation
+    
+    // 1. A small tower in the distance
+    createTower(100, 70);
+    
+    // 2. A stone circle
+    createStoneCircle(-80, 100);
+    
+    // 3. A large tree as a focal point
+    createLargeTree(-120, -50);
+    
+    // 4. A small village/camp
+    createCamp(150, -80);
+}
+
+function createTower(x, z) {
+    // Create a simple tower
+    const towerHeight = 30;
+    const towerBaseGeometry = new THREE.CylinderGeometry(6, 8, 8, 8);
+    const towerMidGeometry = new THREE.CylinderGeometry(5, 6, 15, 8);
+    const towerTopGeometry = new THREE.ConeGeometry(6, 10, 8);
+    
+    const stoneMaterial = new THREE.MeshStandardMaterial({ 
+        color: 0xAAAAAA,
+        roughness: 0.8
+    });
+    
+    const towerBase = new THREE.Mesh(towerBaseGeometry, stoneMaterial);
+    towerBase.position.set(x, 4, z);
+    towerBase.castShadow = true;
+    towerBase.receiveShadow = true;
+    
+    const towerMid = new THREE.Mesh(towerMidGeometry, stoneMaterial);
+    towerMid.position.set(x, 15, z);
+    towerMid.castShadow = true;
+    towerMid.receiveShadow = true;
+    
+    const roofMaterial = new THREE.MeshStandardMaterial({ 
+        color: 0x0000FF,
+        roughness: 0.6,
         metalness: 0.2
     });
     
-    // Try to load textures, but use the color material as fallback
-    try {
-        // Base texture (grass)
-        textureLoader.load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/textures/terrain/grasslight-big.jpg', 
-            (grassTexture) => {
-                grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
-                grassTexture.repeat.set(textureRepeat, textureRepeat);
-                material.map = grassTexture;
-                material.needsUpdate = true;
-            }
-        );
-        
-        // Detail texture (to add small details)
-        textureLoader.load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/textures/terrain/grasslight-big-nm.jpg',
-            (detailTexture) => {
-                detailTexture.wrapS = detailTexture.wrapT = THREE.RepeatWrapping;
-                detailTexture.repeat.set(textureRepeat * 2, textureRepeat * 2);
-                material.normalMap = detailTexture;
-                material.needsUpdate = true;
-            }
-        );
-    } catch (error) {
-        console.error("Failed to load terrain textures", error);
-        // Continue with the color material
-    }
+    const towerTop = new THREE.Mesh(towerTopGeometry, roofMaterial);
+    towerTop.position.set(x, 28, z);
+    towerTop.castShadow = true;
+    towerTop.receiveShadow = true;
     
-    // Create terrain mesh
-    const terrain = new THREE.Mesh(geometry, material);
-    terrain.receiveShadow = true;
-    terrain.position.y = -5; // Lower it slightly
-    gameState.world.scene.add(terrain);
-    gameState.world.terrain = terrain;
-    
-    // Add a grid helper to help with orientation
-    const gridHelper = new THREE.GridHelper(size, 50, 0x000000, 0x000000);
-    gridHelper.position.y = 0.1; // Slightly above terrain
-    gameState.world.scene.add(gridHelper);
+    gameState.world.scene.add(towerBase);
+    gameState.world.scene.add(towerMid);
+    gameState.world.scene.add(towerTop);
 }
 
-function addEnvironmentObjects() {
-    // Add trees, rocks, etc.
-    const treePositions = [];
-    const rockPositions = [];
+function createStoneCircle(x, z) {
+    // Create a circle of standing stones
+    const numStones = 8;
+    const radius = 12;
     
-    // Generate some random positions for trees (avoiding the center area)
-    for (let i = 0; i < 100; i++) {
-        const x = Math.random() * 800 - 400;
-        const z = Math.random() * 800 - 400;
+    const stoneMaterial = new THREE.MeshStandardMaterial({
+        color: 0x888888,
+        roughness: 0.9,
+        flatShading: true
+    });
+    
+    for (let i = 0; i < numStones; i++) {
+        const angle = (i / numStones) * Math.PI * 2;
+        const stoneX = x + Math.cos(angle) * radius;
+        const stoneZ = z + Math.sin(angle) * radius;
         
-        // Keep the center area clear for the player
-        const distFromCenter = Math.sqrt(x * x + z * z);
-        if (distFromCenter > 50) {
-            treePositions.push({ x, z });
+        const height = 5 + Math.random() * 3;
+        const width = 2 + Math.random();
+        const depth = 1 + Math.random() * 0.5;
+        
+        const stoneGeometry = new THREE.BoxGeometry(width, height, depth);
+        
+        // Distort the geometry slightly
+        const positions = stoneGeometry.attributes.position.array;
+        for (let j = 0; j < positions.length; j += 3) {
+            if (j > 9) { // Don't move bottom vertices
+                positions[j] += (Math.random() - 0.5) * 0.3;
+                positions[j + 2] += (Math.random() - 0.5) * 0.3;
+            }
         }
+        
+        stoneGeometry.computeVertexNormals();
+        
+        const stone = new THREE.Mesh(stoneGeometry, stoneMaterial);
+        stone.position.set(stoneX, height / 2, stoneZ);
+        stone.rotation.y = Math.random() * Math.PI * 0.25;
+        stone.castShadow = true;
+        stone.receiveShadow = true;
+        
+        gameState.world.scene.add(stone);
     }
     
-    // Generate positions for rocks
-    for (let i = 0; i < 50; i++) {
-        const x = Math.random() * 800 - 400;
-        const z = Math.random() * 800 - 400;
+    // Add a center altar stone
+    const altarGeometry = new THREE.BoxGeometry(5, 2, 5);
+    const altar = new THREE.Mesh(altarGeometry, stoneMaterial);
+    altar.position.set(x, 1, z);
+    altar.castShadow = true;
+    altar.receiveShadow = true;
+    
+    gameState.world.scene.add(altar);
+}
+
+function createLargeTree(x, z) {
+    // Create an extra large, distinctive tree
+    const trunkGeometry = new THREE.CylinderGeometry(2, 3, 15, 8);
+    const trunkMaterial = new THREE.MeshStandardMaterial({ 
+        color: 0x8B4513,
+        roughness: 0.9
+    });
+    
+    const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+    trunk.position.set(x, 7.5, z);
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
+    
+    gameState.world.scene.add(trunk);
+    
+    // Create multiple layers of foliage
+    const foliageMaterial = new THREE.MeshStandardMaterial({ 
+        color: 0x228B22,
+        flatShading: true
+    });
+    
+    const foliage1 = new THREE.Mesh(
+        new THREE.SphereGeometry(8, 12, 12),
+        foliageMaterial
+    );
+    foliage1.position.set(x, 15, z);
+    foliage1.castShadow = true;
+    foliage1.receiveShadow = true;
+    gameState.world.scene.add(foliage1);
+    
+    const foliage2 = new THREE.Mesh(
+        new THREE.SphereGeometry(6, 12, 12),
+        foliageMaterial
+    );
+    foliage2.position.set(x, 22, z);
+    foliage2.castShadow = true;
+    foliage2.receiveShadow = true;
+    gameState.world.scene.add(foliage2);
+    
+    const foliage3 = new THREE.Mesh(
+        new THREE.SphereGeometry(4, 12, 12),
+        foliageMaterial
+    );
+    foliage3.position.set(x, 27, z);
+    foliage3.castShadow = true;
+    foliage3.receiveShadow = true;
+    gameState.world.scene.add(foliage3);
+}
+
+function createCamp(x, z) {
+    // Create a small camp with tents and a campfire
+    
+    // Campfire
+    const firebaseGeometry = new THREE.CylinderGeometry(2, 2, 0.5, 8);
+    const firebaseMaterial = new THREE.MeshStandardMaterial({ color: 0x888888 });
+    const firebase = new THREE.Mesh(firebaseGeometry, firebaseMaterial);
+    firebase.position.set(x, 0.25, z);
+    gameState.world.scene.add(firebase);
+    
+    // Logs in campfire
+    for (let i = 0; i < 4; i++) {
+        const angle = (i / 4) * Math.PI * 2;
+        const logX = x + Math.cos(angle) * 1;
+        const logZ = z + Math.sin(angle) * 1;
         
-        // Keep the center area clear for the player
-        const distFromCenter = Math.sqrt(x * x + z * z);
-        if (distFromCenter > 30) {
-            rockPositions.push({ x, z });
-        }
+        const logGeometry = new THREE.CylinderGeometry(0.3, 0.3, 2, 6);
+        const logMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 });
+        const log = new THREE.Mesh(logGeometry, logMaterial);
+        
+        log.position.set(logX, 0.5, logZ);
+        log.rotation.x = Math.PI / 2;
+        log.rotation.z = angle;
+        
+        gameState.world.scene.add(log);
     }
     
-    // Create simple tree models
-    treePositions.forEach(pos => {
-        // Tree trunk (cylinder)
-        const trunkGeometry = new THREE.CylinderGeometry(1, 1.5, 10, 8);
-        const trunkMaterial = new THREE.MeshPhongMaterial({ color: 0x8B4513 }); // Brown
-        const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
-        trunk.position.set(pos.x, 5, pos.z);
-        trunk.castShadow = true;
-        trunk.receiveShadow = true;
-        gameState.world.scene.add(trunk);
-        
-        // Tree foliage (cone)
-        const foliageGeometry = new THREE.ConeGeometry(5, 15, 8);
-        const foliageMaterial = new THREE.MeshPhongMaterial({ color: 0x228B22 }); // Forest green
-        const foliage = new THREE.Mesh(foliageGeometry, foliageMaterial);
-        foliage.position.set(pos.x, 15, pos.z);
-        foliage.castShadow = true;
-        foliage.receiveShadow = true;
-        gameState.world.scene.add(foliage);
+    // Fire light (point light)
+    const fireLight = new THREE.PointLight(0xFF6600, 1, 20);
+    fireLight.position.set(x, 2, z);
+    gameState.world.scene.add(fireLight);
+    
+    // Animate fire light
+    const fireAnimation = () => {
+        if (gameState.currentScreen === 'game') {
+            fireLight.intensity = 0.8 + Math.random() * 0.4;
+            requestAnimationFrame(fireAnimation);
+        }
+    };
+    fireAnimation();
+    
+    // Add tents
+    createTent(x + 8, z + 3, Math.PI * 0.2);
+    createTent(x - 5, z + 7, -Math.PI * 0.1);
+    createTent(x + 3, z - 8, Math.PI * 0.7);
+}
+
+function createTent(x, z, rotation) {
+    const tentHeight = 3;
+    const tentWidth = 4;
+    const tentDepth = 5;
+    
+    // Create tent shape
+    const tentGeometry = new THREE.ConeGeometry(tentWidth, tentHeight, 4, 1, false, Math.PI/4);
+    const tentMaterial = new THREE.MeshStandardMaterial({ 
+        color: Math.random() > 0.5 ? 0x8B4513 : 0x556B2F, 
+        side: THREE.DoubleSide
     });
     
-    // Create simple rock models
-    rockPositions.forEach(pos => {
-        const rockGeometry = new THREE.DodecahedronGeometry(
-            2 + Math.random() * 3, // Random size
-            0 // No detail
-        );
-        const rockMaterial = new THREE.MeshPhongMaterial({ 
-            color: 0x808080, // Gray
-            flatShading: true
-        });
-        const rock = new THREE.Mesh(rockGeometry, rockMaterial);
-        
-        // Position the rock and add some random rotation
-        rock.position.set(pos.x, 2, pos.z);
-        rock.rotation.set(
-            Math.random() * Math.PI,
-            Math.random() * Math.PI,
-            Math.random() * Math.PI
-        );
-        rock.castShadow = true;
-        rock.receiveShadow = true;
-        gameState.world.scene.add(rock);
-    });
+    const tent = new THREE.Mesh(tentGeometry, tentMaterial);
+    tent.position.set(x, tentHeight/2, z);
+    tent.rotation.y = rotation;
+    tent.castShadow = true;
+    tent.receiveShadow = true;
     
-    // Add a simple water feature
-    const waterGeometry = new THREE.PlaneGeometry(100, 100);
-    const waterMaterial = new THREE.MeshPhongMaterial({
-        color: 0x4169E1, // Royal blue
-        transparent: true,
-        opacity: 0.7,
-        specular: 0xFFFFFF,
-        shininess: 100
-    });
-    const water = new THREE.Mesh(waterGeometry, waterMaterial);
-    water.rotation.x = -Math.PI / 2;
-    water.position.set(100, -1, 100); // Positioned away from center
-    gameState.world.scene.add(water);
+    gameState.world.scene.add(tent);
+}
+
+// Helper function to estimate height at a point (simple version)
+function getHeightAt(x, z) {
+    // Simple height function based on distance from center
+    const distance = Math.sqrt(x*x + z*z);
+    let height = 0;
+    
+    // Use a combination of sine waves for natural terrain
+    height += Math.sin(x * 0.02) * Math.cos(z * 0.02) * 2;
+    height += Math.sin(x * 0.05 + z * 0.03) * 1.5;
+    height += Math.sin(distance * 0.01) * 2;
+    
+    // Ensure the central area is flat
+    const centerDistance = Math.sqrt(x*x + z*z);
+    if (centerDistance < 20) {
+        const blend = centerDistance / 20;
+        height = height * blend;
+    }
+    
+    return height;
 }
 
 function createPlayerCharacter() {
@@ -834,80 +1346,63 @@ function createPlayerCharacter() {
         console.error('No player data or sprite available');
         
         // Create a placeholder character if no sprite is available
-        const geometry = new THREE.BoxGeometry(5, 5, 1);
+        const geometry = new THREE.BoxGeometry(5, 10, 1);
         const material = new THREE.MeshBasicMaterial({ color: 0xff0000 });
         const placeholder = new THREE.Mesh(geometry, material);
         placeholder.position.set(0, 5, 0); // Ensure it's visible above terrain
         gameState.world.scene.add(placeholder);
         gameState.world.player = placeholder;
         
-        // Position camera to see the placeholder
-        gameState.world.camera.position.set(0, 15, 30);
-        gameState.world.camera.lookAt(placeholder.position);
-        
         return;
     }
     
-    // Create a plane with the character sprite as a texture
+    // Create a texture from the player sprite
     const textureLoader = new THREE.TextureLoader();
     textureLoader.load(gameState.playerData.spriteUrl, (texture) => {
-        // Create a plane for the character sprite - make it larger for visibility
+        // Create a plane for the character sprite
         const playerMaterial = new THREE.MeshBasicMaterial({
             map: texture,
             transparent: true,
             side: THREE.DoubleSide
         });
         
-        const playerGeometry = new THREE.PlaneGeometry(10, 10); // Larger size
+        const playerGeometry = new THREE.PlaneGeometry(10, 10);
         const player = new THREE.Mesh(playerGeometry, playerMaterial);
         
-        // Position the player higher and ensure it's visible
-        player.position.set(0, 10, 0); // Elevated position
+        // Position the player above the terrain
+        player.position.set(0, 5, 0);
         
         // Add player to the scene
         gameState.world.scene.add(player);
         gameState.world.player = player;
         
-        // Position camera behind and above the player
-        gameState.world.camera.position.set(0, 20, 30);
+        // Position camera to follow player
+        gameState.world.camera.position.set(0, 25, 40);
         gameState.world.camera.lookAt(player.position);
-        
-        // Add debug sphere to show player position
-        const debugSphere = new THREE.Mesh(
-            new THREE.SphereGeometry(1, 16, 16),
-            new THREE.MeshBasicMaterial({ color: 0xff0000 })
-        );
-        debugSphere.position.copy(player.position);
-        debugSphere.position.y -= 5; // Below player
-        gameState.world.scene.add(debugSphere);
         
         console.log("Player created at position:", player.position);
     });
 }
 
-function setupControls() {
+function setupGameControls() {
     // Add camera controls with better initial settings
     const controls = new OrbitControls(gameState.world.camera, gameState.world.renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.25;
+    controls.dampingFactor = 0.2;
     controls.screenSpacePanning = false;
     controls.minDistance = 10;
     controls.maxDistance = 100;
     controls.maxPolarAngle = Math.PI / 2 - 0.1; // Prevent going below ground
     
     // Set initial target to origin if no player exists yet
-    if (!gameState.world.player) {
-        controls.target.set(0, 0, 0);
-    }
+    controls.target.set(0, 5, 0);
+    controls.update();
     
     gameState.world.controls = controls;
-    
-    // Show game instructions when controls are set up
-    document.getElementById('game-instructions').style.display = 'block';
 }
 
 function setupInputHandlers() {
-    // Set up keyboard event listeners for character movement
+    // Keyboard event listeners for character movement
     window.addEventListener('keydown', (event) => {
         gameState.world.keyStates[event.code] = true;
     });
@@ -917,77 +1412,11 @@ function setupInputHandlers() {
     });
 }
 
-function onWindowResize() {
-    // Update camera aspect ratio and renderer size when window resizes
-    gameState.world.camera.aspect = window.innerWidth / window.innerHeight;
-    gameState.world.camera.updateProjectionMatrix();
-    gameState.world.renderer.setSize(window.innerWidth, window.innerHeight);
-}
-
-function movePlayer(deltaTime) {
-    // Check if player exists
-    if (!gameState.world.player) return;
-    
-    const moveSpeed = 10 * deltaTime; // Adjust speed as needed
-    const player = gameState.world.player;
-    let moved = false;
-    
-    // Move forward
-    if (gameState.world.keyStates['KeyW'] || gameState.world.keyStates['ArrowUp']) {
-        player.position.z -= moveSpeed;
-        moved = true;
-    }
-    
-    // Move backward
-    if (gameState.world.keyStates['KeyS'] || gameState.world.keyStates['ArrowDown']) {
-        player.position.z += moveSpeed;
-        moved = true;
-    }
-    
-    // Move left
-    if (gameState.world.keyStates['KeyA'] || gameState.world.keyStates['ArrowLeft']) {
-        player.position.x -= moveSpeed;
-        moved = true;
-    }
-    
-    // Move right
-    if (gameState.world.keyStates['KeyD'] || gameState.world.keyStates['ArrowRight']) {
-        player.position.x += moveSpeed;
-        moved = true;
-    }
-    
-    // If the player has moved, make the sprite always face the camera (billboard technique)
-    if (moved) {
-        // Update player's Y position based on terrain height (keep higher to stay visible)
-        // In a full implementation, you would do proper terrain height sampling
-        player.position.y = 10 + Math.sin(player.position.x * 0.05) * Math.cos(player.position.z * 0.05) * 3;
-        
-        // Update player light position to follow player
-        if (gameState.world.lights.player) {
-            gameState.world.lights.player.position.set(
-                player.position.x,
-                player.position.y + 5,
-                player.position.z
-            );
-        }
-        
-        // Make the billboard face the camera
-        player.rotation.y = Math.atan2(
-            (gameState.world.camera.position.x - player.position.x),
-            (gameState.world.camera.position.z - player.position.z)
-        );
-        
-        // Update camera target to follow player
-        if (gameState.world.controls) {
-            gameState.world.controls.target.copy(player.position);
-        }
-    }
-}
-
-function gameLoop() {
+// Animation loop
+function animate() {
     if (gameState.currentScreen !== 'game') return;
     
-    requestAnimationFrame(gameLoop);
+    requestAnimationFrame(animate);
     
     const delta = gameState.world.clock.getDelta();
     
@@ -1001,6 +1430,77 @@ function gameLoop() {
     
     // Render the scene
     gameState.world.renderer.render(gameState.world.scene, gameState.world.camera);
+}
+
+function movePlayer(deltaTime) {
+    // Check if player exists
+    if (!gameState.world.player) return;
+    
+    const moveSpeed = 20 * deltaTime; // Faster movement
+    const player = gameState.world.player;
+    let moved = false;
+    
+    // Forward/backward movement is along camera forward vector
+    const cameraDirection = new THREE.Vector3();
+    gameState.world.camera.getWorldDirection(cameraDirection);
+    cameraDirection.y = 0; // Keep movement horizontal
+    cameraDirection.normalize();
+    
+    // Right vector (perpendicular to camera direction)
+    const cameraRight = new THREE.Vector3(
+        cameraDirection.z,
+        0,
+        -cameraDirection.x
+    );
+    
+    // Move forward
+    if (gameState.world.keyStates['KeyW'] || gameState.world.keyStates['ArrowUp']) {
+        player.position.add(cameraDirection.clone().multiplyScalar(moveSpeed));
+        moved = true;
+    }
+    
+    // Move backward
+    if (gameState.world.keyStates['KeyS'] || gameState.world.keyStates['ArrowDown']) {
+        player.position.add(cameraDirection.clone().multiplyScalar(-moveSpeed));
+        moved = true;
+    }
+    
+    // Move left
+    if (gameState.world.keyStates['KeyA'] || gameState.world.keyStates['ArrowLeft']) {
+        player.position.add(cameraRight.clone().multiplyScalar(-moveSpeed));
+        moved = true;
+    }
+    
+    // Move right
+    if (gameState.world.keyStates['KeyD'] || gameState.world.keyStates['ArrowRight']) {
+        player.position.add(cameraRight.clone().multiplyScalar(moveSpeed));
+        moved = true;
+    }
+    
+    // If player moved, update position and facing
+    if (moved) {
+        // Update player's Y position based on terrain
+        player.position.y = getHeightAt(player.position.x, player.position.z) + 5;
+        
+        // Update player light position to follow player
+        if (gameState.world.lights && gameState.world.lights.player) {
+            gameState.world.lights.player.position.set(
+                player.position.x,
+                player.position.y + 5,
+                player.position.z
+            );
+        }
+        
+        // Make the billboard face the camera
+        const cameraPosition = gameState.world.camera.position.clone();
+        cameraPosition.y = player.position.y;
+        player.lookAt(cameraPosition);
+        
+        // Update camera controls target to follow player
+        if (gameState.world.controls) {
+            gameState.world.controls.target.copy(player.position);
+        }
+    }
 }
 
 function setupGameUI() {
@@ -1084,6 +1584,13 @@ function updatePlayerHUD() {
         const experiencePercent = 30; // This would be calculated based on level progression
         document.querySelector('.experience-fill').style.width = `${experiencePercent}%`;
     }
+}
+
+function onWindowResize() {
+    // Update camera aspect ratio and renderer size when window resizes
+    gameState.world.camera.aspect = window.innerWidth / window.innerHeight;
+    gameState.world.camera.updateProjectionMatrix();
+    gameState.world.renderer.setSize(window.innerWidth, window.innerHeight);
 }
 
 // Other game functions
